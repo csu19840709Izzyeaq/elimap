@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OCS Global Location — Interactive Map</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; height: 100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    #app { display: flex; flex-direction: column; height: 100%; }
+
+    header { background: #1e293b; color: #f8fafc; padding: 12px 18px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+    header .controls { display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+    header input, header select {
+      padding: 6px 10px; border-radius: 6px; border: 1px solid #475569;
+      background: #0f172a; color: #f8fafc; font-size: 14px;
+    }
+    header input { min-width: 200px; }
+
+    #map { flex: 1; width: 100%; position: relative; overflow: hidden; background: #aadaff; }
+    svg { display: block; width: 100%; height: 100%; cursor: grab; }
+    svg:active { cursor: grabbing; }
+
+    /* Map styling */
+    .sphere   { fill: #aadaff; }
+    .graticule { fill: none; stroke: #cde3f5; stroke-width: 0.6px; }
+    .country  { fill: #eef0e9; stroke: #c4c8bd; stroke-width: 0.6px; vector-effect: non-scaling-stroke; cursor: pointer; }
+    .country:hover { fill: #e6e9df; }
+    .ref-line { fill: none; stroke: #64748b; stroke-width: 1px; stroke-dasharray: 4 5; vector-effect: non-scaling-stroke; }
+    .river    { fill: none; stroke: #2563eb; stroke-width: 2px; vector-effect: non-scaling-stroke; cursor: pointer; }
+    .mountain { fill: none; stroke: #92400e; stroke-width: 3px; vector-effect: non-scaling-stroke; cursor: pointer; }
+    circle.point { stroke: #fff; stroke-width: 1.2px; cursor: pointer; vector-effect: non-scaling-stroke; }
+
+    text { pointer-events: none; -webkit-user-select: none; user-select: none; }
+    .feat-label { font-size: 11px; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+    .label-river { fill: #1d4ed8; font-weight: 600; }
+    .label-mtn   { fill: #7c2d12; font-weight: 600; }
+    .label-ref   { fill: #475569; font-size: 10px; }
+    .ocean-label { font-size: 13px; font-style: italic; font-weight: 600; fill: #1d4ed8; paint-order: stroke; stroke: #fff; stroke-width: 3px; cursor: pointer; pointer-events: all; }
+
+    /* Hover card & popup */
+    .hovercard, .popup {
+      position: absolute; z-index: 500; background: #fff; border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,.25); padding: 8px 12px; font-size: 13px;
+      line-height: 1.4; max-width: 250px; pointer-events: none;
+    }
+    .hovercard { display: none; }
+    .hovercard b, .popup b { font-size: 14px; }
+    .popup { pointer-events: auto; display: none; }
+    .popup .meta { color: #64748b; font-size: 12px; }
+    .popup .close { float: right; cursor: pointer; color: #94a3b8; margin-left: 8px; font-weight: 700; }
+
+    /* Controls overlay */
+    .panel {
+      position: absolute; top: 10px; right: 10px; z-index: 600; background: #fff;
+      border-radius: 8px; box-shadow: 0 1px 6px rgba(0,0,0,.25); padding: 10px 12px;
+      font-size: 13px; color: #334155; max-height: calc(100% - 20px); overflow: auto;
+    }
+    .panel b { display: block; margin: 0 0 6px; }
+    .panel label { display: flex; align-items: center; gap: 6px; margin: 3px 0; cursor: pointer; }
+    .legend { position: absolute; bottom: 10px; left: 10px; z-index: 600; background: #fff;
+      padding: 8px 10px; border-radius: 8px; line-height: 1.6; font-size: 12px; color: #334155;
+      box-shadow: 0 1px 6px rgba(0,0,0,.25); }
+    .legend .row { display: flex; align-items: center; gap: 6px; }
+    .legend .dot { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid #fff; box-shadow: 0 0 0 1px #94a3b8; }
+    .legend .bar { width: 16px; border-top-width: 3px; border-top-style: solid; }
+
+    footer { background: #0f172a; color: #94a3b8; font-size: 12px; padding: 6px 18px; text-align: center; }
+    footer a { color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>🌍 OCS Global Location — Interactive Map</h1>
+      <div class="controls">
+        <select id="projection" title="Map projection">
+          <option value="EqualEarth">Equal Earth (equal-area)</option>
+          <option value="NaturalEarth">Natural Earth</option>
+          <option value="Robinson">Robinson</option>
+          <option value="Winkel3">Winkel Tripel</option>
+        </select>
+        <input id="search" type="text" placeholder="Search a place… (Tokyo, Nile, Alps)" autocomplete="off" />
+      </div>
+    </header>
+
+    <div id="map">
+      <div class="panel" id="panel"></div>
+      <div class="legend">
+        <b style="display:block;margin-bottom:4px">Legend</b>
+        <div class="row"><span class="dot" style="background:#e11d48"></span>Capital city</div>
+        <div class="row"><span class="dot" style="background:#2563eb"></span>Major city</div>
+        <div class="row"><span class="dot" style="background:#16a34a"></span>Landmark</div>
+        <div class="row"><span class="dot" style="background:#9333ea"></span>UK &amp; British Isles</div>
+        <div class="row"><span class="bar" style="border-color:#2563eb"></span>River</div>
+        <div class="row"><span class="bar" style="border-color:#92400e"></span>Mountain range</div>
+        <div class="row"><span class="bar" style="border-color:#64748b;border-top-style:dashed"></span>Reference line</div>
+      </div>
+      <div class="hovercard" id="hovercard"></div>
+      <div class="popup" id="popup"></div>
+    </div>
+
+    <footer>Drag to pan · scroll to zoom · hover for a summary, click for details · <a href="summary.html">Revision summary →</a> · Projection: Equal Earth · borders © Natural Earth</footer>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3-geo-projection@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+  <script>
+  /* ------------------------------------------------------------------ *
+   *  DATA  (OCS Global Location flashcard set)                          *
+   *  Points: [name, country, lat, lng, note, population?]               *
+   *  Lines:  [name, note, [[lat,lng]...], length?]                      *
+   * ------------------------------------------------------------------ */
+  const CAPITALS = [
+    ["London","England / UK",51.5074,-0.1278,"Capital of England and the United Kingdom.","≈9.0 million"],
+    ["Ottawa","Canada",45.4215,-75.6972,"Capital of Canada.","≈1.0 million"],
+    ["Mexico City","Mexico",19.4326,-99.1332,"Capital of Mexico.","≈22 million"],
+    ["Brasília","Brazil",-15.7939,-47.8828,"Capital of Brazil.","≈4.8 million"],
+    ["Canberra","Australia",-35.2809,149.1300,"Capital of Australia.","≈0.46 million"],
+    ["Tokyo","Japan",35.6762,139.6503,"Capital of Japan.","≈37 million"],
+    ["New Delhi","India",28.6139,77.2090,"Capital of India.","≈32 million (Delhi)"],
+    ["Paris","France",48.8566,2.3522,"Capital of France.","≈11 million"],
+    ["Berlin","Germany",52.5200,13.4050,"Capital of Germany.","≈3.7 million"],
+    ["Rome","Italy",41.9028,12.4964,"Capital of Italy.","≈4.3 million"],
+    ["Athens","Greece",37.9838,23.7275,"Capital of Greece.","≈3.2 million"],
+    ["Moscow","Russia",55.7558,37.6173,"Capital of Russia, in the west of the country.","≈12.6 million"],
+    ["Madrid","Spain",40.4168,-3.7038,"Capital of Spain.","≈6.7 million"],
+    ["Lisbon","Portugal",38.7223,-9.1393,"Capital of Portugal.","≈2.9 million"],
+    ["Oslo","Norway",59.9139,10.7522,"Capital of Norway.","≈1.0 million"],
+    ["Stockholm","Sweden",59.3293,18.0686,"Capital of Sweden.","≈1.6 million"],
+    ["Bern","Switzerland",46.9480,7.4474,"Capital of Switzerland.","≈0.43 million"],
+    ["Brussels","Belgium",50.8503,4.3517,"Capital of Belgium.","≈2.1 million"],
+    ["Copenhagen","Denmark",55.6761,12.5683,"Capital of Denmark.","≈1.4 million"],
+    ["Helsinki","Finland",60.1699,24.9384,"Capital of Finland.","≈1.3 million"],
+    ["Reykjavik","Iceland",64.1466,-21.9426,"Capital of Iceland.","≈0.23 million"],
+    ["Pretoria","South Africa",-25.7479,28.2293,"Capital of South Africa.","≈2.5 million"],
+    ["Abuja","Nigeria",9.0765,7.3986,"Capital of Nigeria.","≈3.6 million"],
+    ["Nairobi","Kenya",-1.2921,36.8219,"Capital of Kenya.","≈4.7 million"],
+    ["Accra","Ghana",5.6037,-0.1870,"Capital of Ghana.","≈2.6 million"],
+    ["Addis Ababa","Ethiopia",9.0300,38.7400,"Capital of Ethiopia.","≈5.0 million"],
+    ["Kabul","Afghanistan",34.5553,69.2075,"Capital of Afghanistan.","≈4.6 million"],
+    ["Dhaka","Bangladesh",23.8103,90.4125,"Capital of Bangladesh.","≈23 million"],
+    ["Tehran","Iran",35.6892,51.3890,"Capital of Iran.","≈9.5 million"],
+    ["Baghdad","Iraq",33.3152,44.3661,"Capital of Iraq.","≈7.5 million"],
+    ["Riyadh","Saudi Arabia",24.7136,46.6753,"Capital of Saudi Arabia.","≈7.7 million"],
+    ["Ankara","Turkey",39.9334,32.8597,"Capital of Turkey.","≈5.7 million"],
+    ["Bangkok","Thailand",13.7563,100.5018,"Capital of Thailand.","≈11 million"],
+    ["Beijing","China",39.9042,116.4074,"Capital of China (note: Shanghai is larger but not the capital).","≈21.5 million"],
+    ["Seoul","South Korea",37.5665,126.9780,"Capital of South Korea.","≈9.7 million"],
+    ["Wellington","New Zealand",-41.2865,174.7762,"Capital of New Zealand.","≈0.42 million"],
+    ["Port Moresby","Papua New Guinea",-9.4438,147.1803,"Capital of Papua New Guinea.","≈0.4 million"]
+  ];
+  const CITIES = [
+    ["Dubai","UAE",25.2048,55.2708,"Known for modern architecture and luxury shopping.","≈3.6 million"],
+    ["Hong Kong","China",22.3193,114.1694,"Special administrative region on China's southern coast.","≈7.5 million"],
+    ["Los Angeles","USA",34.0522,-118.2437,"Major Californian city, home of the entertainment industry.","≈12.5 million"],
+    ["New York","USA",40.7128,-74.0060,"Global centre for finance, culture and entertainment.","≈18.9 million"],
+    ["Rio de Janeiro","Brazil",-22.9068,-43.1729,"Famous for its beaches, Carnival and Christ the Redeemer.","≈13 million"],
+    ["São Paulo","Brazil",-23.5505,-46.6333,"Largest city in Brazil.","≈22 million"],
+    ["Shanghai","China",31.2304,121.4737,"Major city and global financial hub.","≈29 million"],
+    ["Sydney","Australia",-33.8688,151.2093,"Known for the Opera House and Harbour Bridge.","≈5.3 million"],
+    ["Vancouver","Canada",49.2827,-123.1207,"Scenic coastal Canadian city.","≈2.6 million"]
+  ];
+  const LANDMARKS = [
+    ["Sahara Desert","North Africa",23.0,13.0,"The largest hot desert in the world."],
+    ["Great Barrier Reef","Australia (Coral Sea)",-18.2871,147.6992,"Off Queensland — the world's largest coral reef system."],
+    ["North Pole","Arctic Ocean",84.5,0,"Northernmost point on Earth (90°N), in the Arctic Ocean."],
+    ["Antarctica","South Pole region",-78.0,0,"Southernmost continent, surrounding the South Pole (90°S)."]
+  ];
+  const UK = [
+    ["Snowdonia","Wales",53.0685,-4.0763,"National park with Mount Snowdon, the highest peak in Wales."],
+    ["Lake District","NW England",54.4609,-3.0886,"Mountainous region famous for its lakes and hiking."],
+    ["Anglesey","Wales",53.2667,-4.3167,"Island off the northwest coast of Wales."],
+    ["Jersey","Channel Islands",49.2138,-2.1358,"Largest of the Channel Islands, near Normandy, France."],
+    ["Isle of Man","Irish Sea",54.2361,-4.5481,"Island in the Irish Sea, known for its motorcycle races."],
+    ["Scotland","United Kingdom",56.8,-4.2,"Northern part of the UK, bordering England to the south."],
+    ["Republic of Ireland","Ireland",53.4,-8.0,"Sovereign nation occupying most of the island of Ireland."],
+    ["United Kingdom","Off NW Europe",54.0,-2.4,"England, Scotland, Wales and Northern Ireland."],
+    ["British Isles","NW Europe",53.5,-6.5,"Great Britain, Ireland and thousands of smaller isles."]
+  ];
+  const RIVERS = [
+    ["Nile","Longest river in the world; flows through Uganda, Sudan and Egypt.",
+      [[-0.5,33.2],[3.5,31.8],[9.6,30.5],[15.6,32.5],[24.0,32.9],[30.0,31.2],[31.5,30.4]],"≈6,650 km"],
+    ["Amazon","Largest river by water discharge; flows through South America (mainly Brazil).",
+      [[-13.5,-72.0],[-10.5,-67.0],[-6.5,-62.0],[-3.1,-58.4],[-2.5,-54.7],[-1.5,-52.0],[-0.7,-50.0]],"≈6,400 km"],
+    ["Rhine","Flows through Switzerland, Germany and the Netherlands.",
+      [[46.6,8.6],[47.6,8.2],[49.0,8.4],[50.9,6.9],[51.9,6.1],[51.95,4.1]],"≈1,230 km"],
+    ["Thames","Flows through London.",
+      [[51.69,-1.69],[51.60,-1.27],[51.50,-0.50],[51.50,0.05],[51.46,0.70]],"≈346 km"],
+    ["Severn","Longest river in the UK.",
+      [[52.50,-3.65],[52.20,-2.70],[51.99,-2.16],[51.60,-2.55],[51.40,-3.00]],"≈354 km"]
+  ];
+  const MOUNTAINS = [
+    ["Alps","Across eight European countries, incl. France, Switzerland and Italy.",
+      [[43.8,7.2],[45.0,7.0],[46.0,8.0],[46.8,11.0],[47.3,13.5],[47.5,16.0]],"≈1,200 km"],
+    ["Pyrenees","Natural border between France and Spain.",
+      [[43.3,-1.6],[42.9,-0.2],[42.6,1.0],[42.4,2.4],[42.4,3.2]],"≈491 km"],
+    ["Andes","Along the western edge of South America (Venezuela to Chile/Argentina).",
+      [[10.5,-71.0],[0.0,-78.0],[-12.0,-75.0],[-23.0,-67.0],[-33.0,-70.0],[-45.0,-72.0],[-53.0,-73.0]],"≈7,000 km (world's longest)"],
+    ["Himalayas","Home to the world's highest peaks, including Mount Everest.",
+      [[35.2,74.5],[31.0,79.0],[28.6,84.0],[27.7,88.5],[28.0,92.0],[28.3,95.5]],"≈2,400 km"],
+    ["Rocky Mountains","Western North America, from Canada to New Mexico.",
+      [[55.0,-122.0],[51.0,-116.0],[46.0,-112.0],[40.0,-106.0],[36.0,-106.0]],"≈4,800 km"],
+    ["Ural Mountains","Traditionally separate Europe and Asia.",
+      [[68.0,66.0],[64.0,60.0],[60.0,59.5],[55.0,59.0],[51.0,58.5]],"≈2,500 km"],
+    ["Pennines","The 'backbone of England'.",
+      [[55.3,-2.3],[54.6,-2.2],[54.0,-2.05],[53.4,-1.9]],"≈400 km"],
+    ["Grampians","Rugged mountain range in Scotland.",
+      [[57.1,-4.7],[56.9,-4.0],[56.7,-3.5],[56.5,-3.9]],"≈200 km"]
+  ];
+  const WATERS = [
+    ["Pacific Ocean",-10,-150,"Largest and deepest ocean, between Asia/Australia and the Americas."],
+    ["Atlantic Ocean",15,-40,"Second-largest ocean, between the Americas and Europe/Africa."],
+    ["Indian Ocean",-25,78,"Between Africa, Asia, Australia and the Southern Ocean."],
+    ["Arctic Ocean",75,-30,"Smallest ocean, surrounding the North Pole."],
+    ["Southern Ocean",-58,20,"Encircles Antarctica; the fourth-largest ocean."],
+    ["Mediterranean Sea",35,18,"Connected to the Atlantic; bordered by Europe, Africa and Asia."],
+    ["Red Sea",20,38,"Inlet of the Indian Ocean, between Africa and the Arabian Peninsula."],
+    ["English Channel",50.0,-1.0,"Separates southern England from northern France."]
+  ];
+  const REF_LINES = [
+    ["Equator (0°)","lat",0,"Divides Earth into the Northern and Southern Hemispheres."],
+    ["Tropic of Cancer (23.5°N)","lat",23.5,"Northernmost point where the sun can be directly overhead."],
+    ["Tropic of Capricorn (23.5°S)","lat",-23.5,"Southernmost point where the sun can be directly overhead."],
+    ["Arctic Circle (66.5°N)","lat",66.5,"Above it the sun does not set at the summer solstice."],
+    ["Prime Meridian (0°)","lng",0,"0° longitude, through Greenwich, England; divides East and West."]
+  ];
+
+  /* ------------------------------------------------------------------ *
+   *  Build GeoJSON-style features                                       *
+   * ------------------------------------------------------------------ */
+  const POINT_GROUPS = [
+    { key: "capitals", label: "🔴 Capitals",          color: "#e11d48", data: CAPITALS },
+    { key: "cities",   label: "🔵 Major cities",       color: "#2563eb", data: CITIES },
+    { key: "landmarks",label: "🟢 Landmarks",          color: "#16a34a", data: LANDMARKS },
+    { key: "uk",       label: "🟣 UK & British Isles",  color: "#9333ea", data: UK }
+  ];
+  function lineString(coords) { return { type: "LineString", coordinates: coords.map(([la, ln]) => [ln, la]) }; }
+  function refGeo(axis, v) {
+    const pts = [];
+    if (axis === "lat") for (let ln = -180; ln <= 180; ln += 3) pts.push([ln, v]);
+    else for (let la = -85; la <= 85; la += 3) pts.push([v, la]);
+    return { type: "LineString", coordinates: pts };
+  }
+
+  // Approximate national populations (millions), keyed by ISO 3166-1 numeric code
+  // (matches the `id` field in the world-atlas TopoJSON). Area is computed from geometry.
+  const COUNTRY_POP = {
+    "004":41.1,"008":2.8,"012":45.4,"024":35.6,"032":46.0,"051":2.8,"036":26.4,"040":9.1,"031":10.1,
+    "044":0.41,"050":172.9,"112":9.2,"056":11.7,"084":0.41,"204":13.7,"064":0.79,"068":12.4,"070":3.2,
+    "072":2.6,"076":216.4,"096":0.45,"100":6.7,"854":22.7,"108":13.2,"116":16.9,"120":28.6,"124":38.8,
+    "140":5.7,"148":18.3,"152":19.6,"156":1425.7,"170":52.1,"178":6.1,"180":102.3,"188":5.2,"384":28.9,
+    "191":3.9,"192":11.0,"196":1.3,"203":10.5,"208":5.9,"262":1.1,"214":11.3,"218":18.2,"818":112.7,
+    "222":6.4,"226":1.7,"232":3.7,"233":1.3,"748":1.2,"231":126.5,"242":0.94,"246":5.5,"250":64.8,
+    "266":2.4,"270":2.8,"268":3.7,"276":83.3,"288":34.1,"300":10.3,"304":0.056,"320":18.1,"324":14.2,
+    "624":2.2,"328":0.81,"332":11.7,"340":10.6,"348":10.0,"352":0.38,"356":1428.6,"360":277.5,"364":89.2,
+    "368":45.5,"372":5.1,"376":9.2,"380":58.9,"388":2.8,"392":123.3,"400":11.3,"398":19.6,"404":55.1,
+    "296":0.13,"408":26.2,"410":51.8,"414":4.3,"417":6.7,"418":7.6,"428":1.9,"422":5.4,"426":2.3,
+    "430":5.4,"434":6.9,"440":2.7,"442":0.66,"450":30.3,"454":20.9,"458":34.3,"466":23.3,"470":0.53,
+    "478":4.9,"480":1.3,"484":128.5,"498":3.4,"496":3.4,"499":0.63,"504":37.8,"508":33.9,"104":54.6,
+    "516":2.6,"524":30.9,"528":17.6,"554":5.2,"558":7.0,"562":26.2,"566":223.8,"807":2.1,"578":5.5,
+    "512":4.6,"586":240.5,"591":4.5,"598":10.3,"600":6.9,"604":34.4,"608":117.3,"616":38.0,"620":10.2,
+    "634":2.7,"642":19.0,"643":144.4,"646":14.1,"682":36.9,"686":17.8,"688":7.1,"694":8.6,"702":6.0,
+    "703":5.8,"705":2.1,"090":0.74,"706":18.1,"710":60.4,"728":11.1,"724":47.5,"144":21.9,"729":48.1,
+    "740":0.62,"752":10.6,"756":8.8,"760":23.2,"158":23.9,"762":10.1,"834":67.4,"764":71.8,"626":1.4,
+    "768":9.1,"780":1.5,"788":12.5,"792":85.8,"795":6.5,"800":48.6,"804":36.7,"784":9.5,"826":67.7,
+    "840":339.9,"858":3.4,"860":35.6,"548":0.33,"862":28.8,"704":98.9,"887":34.4,"894":20.6,"716":16.7,
+    "732":0.6,"540":0.29,"238":0.003,"260":0,"010":0
+  };
+  function fmtPop(m) {
+    if (m == null) return "data not available";
+    if (m === 0) return "uninhabited / negligible";
+    if (m >= 1000) return "≈" + (m / 1000).toFixed(2) + " billion";
+    if (m >= 10) return "≈" + Math.round(m) + " million";
+    if (m >= 1) return "≈" + m.toFixed(1) + " million";
+    return "≈" + Math.round(m * 1000).toLocaleString() + ",000";
+  }
+  function fmtArea(km2) { return "≈" + (Math.round(km2 / 100) * 100).toLocaleString() + " km²"; }
+  // Earth's surface area (km²); d3.geoArea returns steradians (0…4π).
+  const EARTH_KM2 = 510072000;
+
+  const PROJECTIONS = {
+    EqualEarth:  () => d3.geoEqualEarth(),
+    NaturalEarth:() => d3.geoNaturalEarth1(),
+    Robinson:    () => d3.geoRobinson(),
+    Winkel3:     () => d3.geoWinkel3()
+  };
+
+  const mapEl = document.getElementById("map");
+  const hovercard = document.getElementById("hovercard");
+  const popup = document.getElementById("popup");
+  const svg = d3.select("#map").append("svg");
+  const gRoot = svg.append("g");
+  const gOcean = gRoot.append("g");
+  const gGrat  = gRoot.append("g");
+  const gLand  = gRoot.append("g");
+  const gRef   = gRoot.append("g");
+  const gRiver = gRoot.append("g");
+  const gMtn   = gRoot.append("g");
+  const gLabel = gRoot.append("g");
+  const gPoint = gRoot.append("g");
+
+  let projection, path, W, H, world = null, currentK = 1;
+  const graticule = d3.geoGraticule10();
+  const searchIndex = [];
+
+  function showHover(html, ev) {
+    hovercard.innerHTML = html;
+    hovercard.style.display = "block";
+    const [x, y] = d3.pointer(ev, mapEl);
+    hovercard.style.left = (x + 14) + "px";
+    hovercard.style.top  = (y + 14) + "px";
+  }
+  function hideHover() { hovercard.style.display = "none"; }
+  function showPopup(html, x, y) {
+    popup.innerHTML = '<span class="close" onclick="document.getElementById(\'popup\').style.display=\'none\'">×</span>' + html;
+    popup.style.display = "block";
+    popup.style.left = Math.min(x + 14, W - 260) + "px";
+    popup.style.top  = Math.min(y + 14, H - 120) + "px";
+  }
+  svg.on("click", () => { popup.style.display = "none"; });
+
+  function popHtml(p) { return p ? `<div class="meta" style="margin-top:4px">👥 Population: ${p}</div>` : ""; }
+  function lenHtml(l) { return l ? `<div class="meta" style="margin-top:4px">📏 Length: ${l}</div>` : ""; }
+
+  function build() {
+    // Ocean sphere + graticule
+    gOcean.append("path").attr("class", "sphere").datum({ type: "Sphere" });
+    gGrat.append("path").attr("class", "graticule").datum(graticule);
+
+    // Reference lines + labels
+    REF_LINES.forEach(([name, axis, v, note]) => {
+      gRef.append("path").attr("class", "ref-line").datum(refGeo(axis, v))
+        .style("cursor", "pointer").style("pointer-events", "stroke")
+        .on("mouseenter", (e) => showHover(`<b>${name}</b><br>${note}`, e))
+        .on("mousemove", (e) => showHover(`<b>${name}</b><br>${note}`, e))
+        .on("mouseleave", hideHover)
+        .on("click", (e) => { e.stopPropagation(); const [x, y] = d3.pointer(e, mapEl); showPopup(`<b>${name}</b><br>${note}`, x, y); });
+      const lp = axis === "lat" ? [-60, v] : [v, 5];
+      gLabel.append("text").attr("class", "feat-label label-ref").attr("data-lng", lp[0]).attr("data-lat", lp[1]).text(name);
+      searchIndex.push({ name, lng: lp[0], lat: lp[1] });
+    });
+
+    // Rivers
+    RIVERS.forEach(([name, note, coords, length]) => {
+      const mid = coords[Math.floor(coords.length / 2)];
+      const html = `<b>${name}</b><br>${note}${length ? `<br><span style="color:#475569">📏 ${length}</span>` : ""}`;
+      gRiver.append("path").attr("class", "river").datum(lineString(coords))
+        .on("mouseenter", (e) => showHover(html, e)).on("mousemove", (e) => showHover(html, e)).on("mouseleave", hideHover)
+        .on("click", (e) => { e.stopPropagation(); const [x, y] = d3.pointer(e, mapEl); showPopup(`<b>${name}</b><br>${note}${lenHtml(length)}`, x, y); });
+      gLabel.append("text").attr("class", "feat-label label-river").attr("data-lng", mid[1]).attr("data-lat", mid[0]).attr("dy", -5).text(name);
+      searchIndex.push({ name, lng: mid[1], lat: mid[0] });
+    });
+
+    // Mountains
+    MOUNTAINS.forEach(([name, note, coords, length]) => {
+      const mid = coords[Math.floor(coords.length / 2)];
+      const html = `<b>${name}</b><br>${note}${length ? `<br><span style="color:#475569">📏 ${length}</span>` : ""}`;
+      gMtn.append("path").attr("class", "mountain").datum(lineString(coords))
+        .on("mouseenter", (e) => showHover(html, e)).on("mousemove", (e) => showHover(html, e)).on("mouseleave", hideHover)
+        .on("click", (e) => { e.stopPropagation(); const [x, y] = d3.pointer(e, mapEl); showPopup(`<b>${name}</b><br>${note}${lenHtml(length)}`, x, y); });
+      gLabel.append("text").attr("class", "feat-label label-mtn").attr("data-lng", mid[1]).attr("data-lat", mid[0]).attr("dy", -5).text(name);
+      searchIndex.push({ name, lng: mid[1], lat: mid[0] });
+    });
+
+    // Oceans & seas labels
+    WATERS.forEach(([name, lat, lng, note]) => {
+      gLabel.append("text").attr("class", "ocean-label").attr("data-lng", lng).attr("data-lat", lat).attr("text-anchor", "middle").text(name)
+        .on("mouseenter", (e) => showHover(`<b>${name}</b><br>${note}`, e)).on("mousemove", (e) => showHover(`<b>${name}</b><br>${note}`, e)).on("mouseleave", hideHover)
+        .on("click", (e) => { e.stopPropagation(); const [x, y] = d3.pointer(e, mapEl); showPopup(`<b>${name}</b><br>${note}`, x, y); });
+      searchIndex.push({ name, lng, lat });
+    });
+
+    // Point groups
+    POINT_GROUPS.forEach(g => {
+      const grp = gPoint.append("g").attr("data-group", g.key);
+      g.data.forEach(([name, country, lat, lng, note, pop]) => {
+        const html = `<b>${name}</b><br><span style="color:#64748b">${country}</span><br>${note}${pop ? `<br><span style="color:#475569">👥 ${pop}</span>` : ""}`;
+        grp.append("circle").attr("class", "point").attr("r", 5).attr("fill", g.color)
+          .attr("data-lng", lng).attr("data-lat", lat)
+          .on("mouseenter", (e) => showHover(html, e)).on("mousemove", (e) => showHover(html, e)).on("mouseleave", hideHover)
+          .on("click", (e) => { e.stopPropagation(); const [x, y] = d3.pointer(e, mapEl); showPopup(`<b>${name}</b><br><span class="meta">${country}</span><br>${note}${popHtml(pop)}<div class="meta" style="margin-top:4px">${lat.toFixed(2)}, ${lng.toFixed(2)}</div>`, x, y); });
+        searchIndex.push({ name, country, lng, lat });
+      });
+    });
+
+    // World borders (loaded async)
+    d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then(topo => {
+      world = topojson.feature(topo, topo.objects.countries);
+      gLand.selectAll("path").data(world.features).join("path").attr("class", "country")
+        .each(function (f) {
+          const name = f.properties.name;
+          const pop = COUNTRY_POP[String(f.id)];
+          const km2 = d3.geoArea(f) / (4 * Math.PI) * EARTH_KM2;
+          f.__info = { name, pop, km2 };
+        })
+        .on("mouseenter", (e, f) => showHover(`<b>${f.__info.name}</b>`, e))
+        .on("mousemove", (e, f) => showHover(`<b>${f.__info.name}</b>`, e))
+        .on("mouseleave", hideHover)
+        .on("click", (e, f) => {
+          e.stopPropagation();
+          const [x, y] = d3.pointer(e, mapEl);
+          const i = f.__info;
+          showPopup(
+            `<b>${i.name}</b>` +
+            `<div class="meta" style="margin-top:4px">👥 Population: ${fmtPop(i.pop)}</div>` +
+            `<div class="meta" style="margin-top:2px">📐 Area: ${fmtArea(i.km2)}</div>`,
+            x, y);
+        });
+      draw();
+    }).catch(() => { /* offline: continue without borders */ });
+  }
+
+  function draw() {
+    W = mapEl.clientWidth; H = mapEl.clientHeight;
+    svg.attr("viewBox", `0 0 ${W} ${H}`);
+    projection = PROJECTIONS[document.getElementById("projection").value]();
+    projection.fitExtent([[6, 6], [W - 6, H - 6]], { type: "Sphere" });
+    path = d3.geoPath(projection);
+
+    gOcean.select("path").attr("d", path);
+    gGrat.select("path").attr("d", path);
+    gLand.selectAll("path").attr("d", path);
+    gRef.selectAll("path").attr("d", path);
+    gRiver.selectAll("path").attr("d", path);
+    gMtn.selectAll("path").attr("d", path);
+
+    gLabel.selectAll("text").attr("x", function () { return projection([+this.dataset.lng, +this.dataset.lat])[0]; })
+                            .attr("y", function () { return projection([+this.dataset.lng, +this.dataset.lat])[1]; });
+    gPoint.selectAll("circle").attr("cx", function () { return projection([+this.dataset.lng, +this.dataset.lat])[0]; })
+                              .attr("cy", function () { return projection([+this.dataset.lng, +this.dataset.lat])[1]; });
+    rescale(currentK);
+  }
+
+  function rescale(k) {
+    currentK = k;
+    gPoint.selectAll("circle").attr("r", 5 / k);
+    gLabel.selectAll(".label-river,.label-mtn,.label-ref").style("font-size", (11 / k) + "px");
+    gLabel.selectAll(".ocean-label").style("font-size", (13 / k) + "px");
+  }
+
+  // Zoom & pan
+  const zoom = d3.zoom().scaleExtent([1, 10]).on("zoom", (e) => {
+    gRoot.attr("transform", e.transform);
+    rescale(e.transform.k);
+    popup.style.display = "none";
+  });
+  svg.call(zoom);
+
+  // Layer toggle panel
+  const panel = document.getElementById("panel");
+  const LAYERS = [
+    ["capitals", "🔴 Capitals", () => gPoint.select('[data-group="capitals"]')],
+    ["cities",   "🔵 Major cities", () => gPoint.select('[data-group="cities"]')],
+    ["landmarks","🟢 Landmarks", () => gPoint.select('[data-group="landmarks"]')],
+    ["uk",       "🟣 UK & British Isles", () => gPoint.select('[data-group="uk"]')],
+    ["rivers",   "🟦 Rivers", () => gRiver],
+    ["mountains","🟤 Mountain ranges", () => gMtn],
+    ["waters",   "🌊 Oceans & seas", () => gLabel.selectAll(".ocean-label")],
+    ["ref",      "➖ Reference lines", () => { gRef.node().__lab = gLabel.selectAll(".label-ref"); return gRef; }]
+  ];
+  panel.innerHTML = "<b>Layers</b>";
+  LAYERS.forEach(([key, label]) => {
+    const id = "ly_" + key;
+    const wrap = document.createElement("label");
+    wrap.innerHTML = `<input type="checkbox" id="${id}" checked> ${label}`;
+    panel.appendChild(wrap);
+    wrap.querySelector("input").addEventListener("change", (e) => toggleLayer(key, e.target.checked));
+  });
+  function toggleLayer(key, on) {
+    const disp = on ? null : "none";
+    if (key === "rivers") { gRiver.style("display", disp); gLabel.selectAll(".label-river").style("display", disp); }
+    else if (key === "mountains") { gMtn.style("display", disp); gLabel.selectAll(".label-mtn").style("display", disp); }
+    else if (key === "waters") { gLabel.selectAll(".ocean-label").style("display", disp); }
+    else if (key === "ref") { gRef.style("display", disp); gLabel.selectAll(".label-ref").style("display", disp); }
+    else { gPoint.select(`[data-group="${key}"]`).style("display", disp); }
+  }
+
+  // Projection picker
+  document.getElementById("projection").addEventListener("change", () => {
+    svg.call(zoom.transform, d3.zoomIdentity); // reset zoom
+    gRoot.attr("transform", null); currentK = 1;
+    draw();
+  });
+
+  // Search → fly to feature
+  const search = document.getElementById("search");
+  search.addEventListener("keydown", (e) => { if (e.key === "Enter") doSearch(); });
+  function doSearch() {
+    const q = search.value.trim().toLowerCase();
+    if (!q) return;
+    const hit = searchIndex.find(x => x.name.toLowerCase() === q)
+      || searchIndex.find(x => x.name.toLowerCase().startsWith(q))
+      || searchIndex.find(x => x.name.toLowerCase().includes(q))
+      || searchIndex.find(x => (x.country || "").toLowerCase().includes(q));
+    if (!hit) return;
+    const [x, y] = projection([hit.lng, hit.lat]);
+    const k = 3;
+    svg.transition().duration(800).call(zoom.transform,
+      d3.zoomIdentity.translate(W / 2, H / 2).scale(k).translate(-x, -y));
+  }
+
+  // Resize
+  window.addEventListener("resize", () => { if (world !== null || true) draw(); });
+
+  build();
+  draw();
+  </script>
+</body>
+</html>
