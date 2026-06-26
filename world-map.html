@@ -562,6 +562,13 @@
   const ADJ = ["Captain","Sir","Dizzy","Mighty","Sneaky","Wandering","Lost","Curious","Brave","Soggy","Turbo","Sleepy","Grumpy","Jolly","Spicy","Wobbly","Galactic","Royal","Cosmic","Nacho","Fearless","Sassy","Bashful","Rambling","Majestic"];
   const NOUN = ["Penguin","Compass","Atlas","Globe","Wombat","Llama","Volcano","Sherpa","Nomad","Pangolin","Iceberg","Cartographer","Yak","Toucan","Meridian","Walrus","Narwhal","Mango","Tumbleweed","Capybara","Voyager","Puffin","Mapmaker","Comet","Dodo"];
   const genName = () => ADJ[Math.floor(Math.random() * ADJ.length)] + " " + NOUN[Math.floor(Math.random() * NOUN.length)];
+  const nameTaken = (name) => getLB().some(e => e.name.trim().toLowerCase() === name.trim().toLowerCase());
+  function uniqueGenName() {
+    let n, tries = 0;
+    do { n = genName(); tries++; } while (nameTaken(n) && tries < 60);
+    if (nameTaken(n)) n = (n + " " + Math.floor(Math.random() * 1000)).slice(0, 24);
+    return n;
+  }
 
   function getLB() { try { return JSON.parse(localStorage.getItem(LB_KEY)) || []; } catch (e) { return []; } }
   function saveLB(list) { try { localStorage.setItem(LB_KEY, JSON.stringify(list)); } catch (e) {} }
@@ -630,32 +637,36 @@
 
   function startScreen() {
     clearParticles();
-    const saved = localStorage.getItem(NAME_KEY) || "";
     body.innerHTML =
       `<div class="quiz-start">
         <p>Test yourself on geography &amp; history of the world's cities, countries and features.<br>
         <b>${QUIZ.length} questions</b> in the bank.</p>
         <div class="name-row">
-          <input id="player-name" placeholder="Your name (or roll the dice →)" maxlength="24" value="${saved.replace(/"/g, "&quot;")}" />
+          <input id="player-name" placeholder="Enter your name (required)" maxlength="24" autocomplete="off" />
           <button class="btn ghost" id="rand-name" title="Generate a funny name">🎲</button>
         </div>
-        <p style="font-size:14px;margin:14px 0 4px">Pick a length:</p>
+        <div id="name-err" style="color:#dc2626;font-size:13px;min-height:18px;margin-bottom:4px"></div>
+        <p style="font-size:14px;margin:10px 0 4px">Pick a length:</p>
         <div class="len-row">
           <button class="btn" data-n="5">Blitz — 5</button>
           <button class="btn" data-n="10">Quick — 10</button>
           <button class="btn" data-n="25">Standard — 25</button>
           <button class="btn" data-n="${QUIZ.length}">Full — ${QUIZ.length}</button>
         </div>
-        <p style="font-size:13px">Questions and answer order are shuffled each time.</p>
+        <p style="font-size:13px">A name is required and must be unique — questions are shuffled each time.</p>
         <button class="btn ghost" id="start-lb">🏆 View leaderboard</button>
       </div>`;
     const nameInput = body.querySelector("#player-name");
-    body.querySelector("#rand-name").addEventListener("click", () => { nameInput.value = genName(); nameInput.focus(); });
+    const err = body.querySelector("#name-err");
+    nameInput.addEventListener("input", () => { err.textContent = ""; });
+    body.querySelector("#rand-name").addEventListener("click", () => { nameInput.value = uniqueGenName(); err.textContent = ""; nameInput.focus(); });
     body.querySelector("#start-lb").addEventListener("click", showLeaderboard);
     body.querySelectorAll("button[data-n]").forEach(b =>
       b.addEventListener("click", () => {
-        currentPlayer = (nameInput.value.trim() || genName()).slice(0, 24);
-        localStorage.setItem(NAME_KEY, currentPlayer);
+        const name = nameInput.value.trim();
+        if (!name) { err.textContent = "⚠️ Please enter a name to play."; nameInput.focus(); return; }
+        if (nameTaken(name)) { err.textContent = `⚠️ "${name}" is already on the leaderboard — pick another (or roll 🎲).`; nameInput.focus(); return; }
+        currentPlayer = name.slice(0, 24);
         runQuiz(+b.dataset.n);
       }));
   }
