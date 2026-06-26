@@ -72,6 +72,20 @@
     .result-big { font-size: 44px; font-weight: 800; text-align: center; margin: 8px 0; }
     .result-sub { text-align: center; color: #475569; margin-bottom: 18px; }
 
+    .name-row { display: flex; gap: 8px; justify-content: center; margin: 14px 0 6px; }
+    .name-row input { flex: 0 1 260px; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 15px; }
+    .name-row input:focus { outline: none; border-color: #93c5fd; }
+    .name-row .btn { padding: 10px 12px; }
+
+    .lb-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+    .lb-table th, .lb-table td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #eef2f7; }
+    .lb-table th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
+    .lb-table td.rank { font-weight: 700; width: 40px; }
+    .lb-table td.pct { font-weight: 700; text-align: right; }
+    .lb-table tr.me { background: #eff6ff; }
+    .lb-empty { text-align: center; color: #94a3b8; padding: 24px 0; }
+    .lb-medal { font-size: 16px; }
+
     /* Result animations */
     .result-emoji { font-size: 72px; text-align: center; margin: 4px 0; }
     .anim-bounce { display: inline-block; animation: bounceBig .7s ease infinite; }
@@ -97,6 +111,7 @@
       <div class="controls">
         <input id="search" type="text" placeholder="Search a place… (Tokyo, Nile, Alps)" autocomplete="off" />
         <button class="btn" id="open-quiz">📝 Take the Quiz</button>
+        <button class="btn ghost" id="open-lb">🏆 Leaderboard</button>
       </div>
     </header>
 
@@ -537,8 +552,60 @@
   const overlay = document.getElementById("quiz-overlay");
   const body = document.getElementById("quiz-body");
   document.getElementById("open-quiz").addEventListener("click", () => { overlay.classList.add("open"); startScreen(); });
+  document.getElementById("open-lb").addEventListener("click", () => { overlay.classList.add("open"); showLeaderboard(); });
   document.getElementById("close-quiz").addEventListener("click", () => { overlay.classList.remove("open"); clearParticles(); });
   overlay.addEventListener("click", e => { if (e.target === overlay) { overlay.classList.remove("open"); clearParticles(); } });
+
+  // ---- Player name + leaderboard (localStorage) ----
+  const LB_KEY = "ocs_leaderboard", NAME_KEY = "ocs_player";
+  let currentPlayer = "", lastEntryId = null;
+  const ADJ = ["Captain","Sir","Dizzy","Mighty","Sneaky","Wandering","Lost","Curious","Brave","Soggy","Turbo","Sleepy","Grumpy","Jolly","Spicy","Wobbly","Galactic","Royal","Cosmic","Nacho","Fearless","Sassy","Bashful","Rambling","Majestic"];
+  const NOUN = ["Penguin","Compass","Atlas","Globe","Wombat","Llama","Volcano","Sherpa","Nomad","Pangolin","Iceberg","Cartographer","Yak","Toucan","Meridian","Walrus","Narwhal","Mango","Tumbleweed","Capybara","Voyager","Puffin","Mapmaker","Comet","Dodo"];
+  const genName = () => ADJ[Math.floor(Math.random() * ADJ.length)] + " " + NOUN[Math.floor(Math.random() * NOUN.length)];
+
+  function getLB() { try { return JSON.parse(localStorage.getItem(LB_KEY)) || []; } catch (e) { return []; } }
+  function saveLB(list) { try { localStorage.setItem(LB_KEY, JSON.stringify(list)); } catch (e) {} }
+  function addScore(name, score, total, pct) {
+    const list = getLB();
+    const id = "e" + Date.now() + "_" + Math.floor(Math.random() * 1e6);
+    list.push({ id, name, score, total, pct, ts: Date.now() });
+    // Sort best first: % then raw score then more recent.
+    list.sort((a, b) => b.pct - a.pct || b.score - a.score || b.ts - a.ts);
+    saveLB(list.slice(0, 100));
+    lastEntryId = id;
+    return id;
+  }
+
+  function showLeaderboard() {
+    clearParticles();
+    const list = getLB();
+    const rows = list.slice(0, 25).map((e, i) => {
+      const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : (i + 1);
+      const d = new Date(e.ts);
+      const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      return `<tr class="${e.id === lastEntryId ? "me" : ""}">
+        <td class="rank">${typeof medal === "string" && medal.length <= 2 ? `<span class="lb-medal">${medal}</span>` : medal}</td>
+        <td>${e.name}</td>
+        <td>${e.score}/${e.total}</td>
+        <td class="pct">${e.pct}%</td>
+        <td style="color:#94a3b8">${date}</td>
+      </tr>`;
+    }).join("");
+    body.innerHTML =
+      `<h3 style="margin:0 0 6px">🏆 Leaderboard</h3>
+       ${list.length
+        ? `<table class="lb-table"><tr><th>#</th><th>Name</th><th>Score</th><th>%</th><th>When</th></tr>${rows}</table>`
+        : `<div class="lb-empty">No scores yet — play a round to get on the board! 🗺️</div>`}
+       <div class="len-row" style="margin-top:18px">
+         <button class="btn" id="lb-play">Play the quiz</button>
+         ${list.length ? `<button class="btn ghost" id="lb-clear">Clear scores</button>` : ``}
+         <button class="btn ghost" id="lb-close">Close</button>
+       </div>`;
+    body.querySelector("#lb-play").addEventListener("click", startScreen);
+    body.querySelector("#lb-close").addEventListener("click", () => overlay.classList.remove("open"));
+    const clr = body.querySelector("#lb-clear");
+    if (clr) clr.addEventListener("click", () => { if (confirm("Clear the whole leaderboard?")) { saveLB([]); showLeaderboard(); } });
+  }
 
   function shuffle(arr) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
@@ -562,10 +629,17 @@
   }
 
   function startScreen() {
+    clearParticles();
+    const saved = localStorage.getItem(NAME_KEY) || "";
     body.innerHTML =
       `<div class="quiz-start">
         <p>Test yourself on geography &amp; history of the world's cities, countries and features.<br>
-        <b>${QUIZ.length} questions</b> in the bank — pick a length:</p>
+        <b>${QUIZ.length} questions</b> in the bank.</p>
+        <div class="name-row">
+          <input id="player-name" placeholder="Your name (or roll the dice →)" maxlength="24" value="${saved.replace(/"/g, "&quot;")}" />
+          <button class="btn ghost" id="rand-name" title="Generate a funny name">🎲</button>
+        </div>
+        <p style="font-size:14px;margin:14px 0 4px">Pick a length:</p>
         <div class="len-row">
           <button class="btn" data-n="5">Blitz — 5</button>
           <button class="btn" data-n="10">Quick — 10</button>
@@ -573,9 +647,17 @@
           <button class="btn" data-n="${QUIZ.length}">Full — ${QUIZ.length}</button>
         </div>
         <p style="font-size:13px">Questions and answer order are shuffled each time.</p>
+        <button class="btn ghost" id="start-lb">🏆 View leaderboard</button>
       </div>`;
+    const nameInput = body.querySelector("#player-name");
+    body.querySelector("#rand-name").addEventListener("click", () => { nameInput.value = genName(); nameInput.focus(); });
+    body.querySelector("#start-lb").addEventListener("click", showLeaderboard);
     body.querySelectorAll("button[data-n]").forEach(b =>
-      b.addEventListener("click", () => runQuiz(+b.dataset.n)));
+      b.addEventListener("click", () => {
+        currentPlayer = (nameInput.value.trim() || genName()).slice(0, 24);
+        localStorage.setItem(NAME_KEY, currentPlayer);
+        runQuiz(+b.dataset.n);
+      }));
   }
 
   function runQuiz(n) {
@@ -621,15 +703,20 @@
       else if (pct >= 40)   tier = { emoji: "😅", anim: "anim-shake",  msg: "Not bad… but the map awaits! 🗺️", fx: ["😅","💦","📖","❓"], style: "rise" };
       else                  tier = { emoji: "🙈", anim: "anim-spin",   msg: "Oof! Time to explore the map! 💥", fx: ["💀","😵","😂","🌀","❓"], style: "fall" };
 
+      // Record this round on the leaderboard.
+      addScore(currentPlayer, score, set.length, pct);
+
       body.innerHTML =
         `<div class="result-emoji"><span class="${tier.anim}">${tier.emoji}</span></div>
          <div class="result-big">${score} / ${set.length}</div>
-         <div class="result-sub">${pct}% — ${tier.msg}</div>
+         <div class="result-sub">${pct}% — ${tier.msg}<br><span style="font-size:13px">Saved as <b>${currentPlayer}</b></span></div>
          <div class="len-row">
            <button class="btn" id="again">Play again</button>
+           <button class="btn ghost" id="view-lb">🏆 Leaderboard</button>
            <button class="btn ghost" id="done">Close</button>
          </div>`;
       body.querySelector("#again").addEventListener("click", () => { clearParticles(); startScreen(); });
+      body.querySelector("#view-lb").addEventListener("click", () => { clearParticles(); showLeaderboard(); });
       body.querySelector("#done").addEventListener("click", () => { clearParticles(); overlay.classList.remove("open"); });
 
       // A bigger, longer shower for better scores.
